@@ -1,4 +1,4 @@
-# Traffic signals
+# traffic-signals
 
 Draw a road grid and compare traffic signal controllers on the same seeded traffic, in Rust and WebAssembly.
 

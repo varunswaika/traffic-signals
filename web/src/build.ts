@@ -6,6 +6,9 @@ import { type Core, SERIES_STRIDE, type Simulation } from "./wasm.ts";
 
 type Tool = "select" | "road" | "house" | "erase";
 
+/** The example run: twenty minutes of town time, as long as a side-by-side comparison. */
+export const RUN_SECONDS = 1200;
+
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
 export const FOLLOW_NOTES: Record<Scenario["follow"], string> = {
@@ -50,6 +53,8 @@ export class BuildView {
   scenario: Scenario;
   seed = 1;
   private sim: Simulation | null = null;
+  /** Steps of the core run so far; the page opens at the end of the example run. */
+  private steps = 0;
   private readonly view: MapView;
   private tool: Tool = "select";
   /** Nothing moves until the reader presses Play. */
@@ -110,6 +115,15 @@ export class BuildView {
     this.load(scenario);
   }
 
+  /** Steps in a second and in the whole example run. */
+  private get second(): number {
+    return Math.round(1 / this.core.info.dt);
+  }
+
+  private get end(): number {
+    return RUN_SECONDS * this.second;
+  }
+
   /** Draw on the next frame. The loop carries on only while the traffic is playing. */
   private kick(): void {
     if (this.looping) return;
@@ -128,7 +142,7 @@ export class BuildView {
     $<HTMLSelectElement>("controller").value = scenario.controller;
     $<HTMLInputElement>("demand").value = String(scenario.demand);
     this.syncControls();
-    this.rebuild();
+    this.rebuild(this.end);
   }
 
   setVisible(visible: boolean): void {
@@ -148,15 +162,24 @@ export class BuildView {
 
   // ----- simulation -----
 
-  /** Start the simulation again from the current drawing. */
-  private rebuild(): void {
+  /**
+   * Run the current drawing and settings from the start to the given step (by default the step
+   * shown now), so a change of controller, traffic or map is seen at the same town time. The
+   * core runs twenty minutes in a few milliseconds, so stepping back is a rerun too.
+   */
+  private rebuild(to = this.steps): void {
     this.sim?.free();
     this.sim = null;
     this.view.clearCars();
     this.problem = "";
+    this.steps = 0;
     try {
       this.sim = this.core.simulate(formatScenario(this.scenario), this.seed);
       this.view.setNetwork(this.sim.network());
+      const target = Math.max(0, Math.min(to, this.end));
+      if (target > 0) this.sim.step(target);
+      this.steps = target;
+      this.pushFrame();
       this.pushFrame();
     } catch (error) {
       this.view.setNetwork(null);
@@ -183,12 +206,20 @@ export class BuildView {
     const dt = this.core.info.dt;
     if (this.sim && this.playing && !this.stroke?.changed) {
       this.owed += elapsed * this.speed;
-      const steps = Math.min(Math.floor(this.owed / dt), 80);
+      const steps = Math.min(Math.floor(this.owed / dt), 80, this.end - this.steps);
       if (steps > 0) {
         this.sim.step(steps);
+        this.steps += steps;
         this.owed -= steps * dt;
         if (this.owed > dt) this.owed = 0;
         this.pushFrame();
+      }
+      if (this.steps >= this.end) {
+        // The end of the example run: stop there, with the numbers up to date.
+        this.playing = false;
+        this.owed = 0;
+        this.showPlaying();
+        this.drawChart();
       }
     }
     this.view.draw(this.playing ? Math.min(this.owed / dt, 1) : 1);
@@ -219,7 +250,7 @@ export class BuildView {
       for (const id of ["s-delay", "s-p95", "s-flow", "s-stops"]) set(id, "none yet");
       set("s-queue", "0 of 0");
       set("s-backlog", "0");
-      set("clock", "0:00");
+      set("clock", `0:00 of ${clock(RUN_SECONDS)}`);
       set("happened", `The map cannot run as drawn: ${this.problem}`);
       return;
     }
@@ -230,7 +261,7 @@ export class BuildView {
       const n = v.toFixed(digits);
       return `${n} ${n === "1" ? "second" : "seconds"}`;
     };
-    set("clock", clock(s.time));
+    set("clock", `${clock(s.time)} of ${clock(RUN_SECONDS)}`);
     set("s-delay", some ? seconds(m.delay_mean, 1) : "none yet");
     set("s-p95", some ? seconds(m.delay_p95, 0) : "none yet");
     set(
@@ -254,18 +285,14 @@ export class BuildView {
     const controller = this.core.info.controllers.find((c) => c.id === this.scenario.controller);
     const name = controller?.label.toLowerCase() ?? "the chosen";
     if (time === 0) {
-      return (
-        `Nothing has run yet: the roads are empty and the signals are set to ${name} control. ` +
-        `Press Play and cars will start leaving houses, about ${this.scenario.demand.toLocaleString("en")} trips an hour.`
-      );
+      return `0:00: the roads are empty and the signals are set to ${name} control. Press Play or Next to send out about ${this.scenario.demand.toLocaleString("en")} trips an hour.`;
     }
     const cars = (n: number) => `${n} car${n === 1 ? "" : "s"}`;
     const trips =
       finished === 0
         ? "No trip has finished yet."
         : `${finished.toLocaleString("en")} trip${finished === 1 ? " has" : "s have"} finished, each held up ${delay.toFixed(1)} seconds on average.`;
-    const state = this.playing ? "" : " Paused.";
-    return `After ${clock(time)} of town time: ${cars(active)} on the roads, ${queued} of them stopped at a light or behind another car. ${trips}${state}`;
+    return `After ${clock(time)} of town time under ${name} control: ${cars(active)} on the roads, ${queued} of them stopped at a light or behind another car. ${trips}`;
   }
 
   private drawChart(): void {
@@ -457,16 +484,40 @@ export class BuildView {
   }
 
   private showPlaying(): void {
-    $("play").textContent = this.playing ? "Pause" : "Play";
+    const atEnd = this.steps >= this.end;
+    $("play").textContent = this.playing ? "Pause" : atEnd ? "Replay" : "Play";
+    $("back").setAttribute("aria-disabled", String(this.steps === 0));
+    $("step").setAttribute("aria-disabled", String(atEnd));
   }
 
-  private stepOnce(): void {
+  /** Play, or pause; at the end of the run, Play watches it again from the start. */
+  private togglePlay(): void {
+    if (!this.playing && this.steps >= this.end) {
+      this.rebuild(0);
+    }
+    this.setPlaying(!this.playing);
+  }
+
+  /** One second on, or back (a rerun to one second earlier). */
+  private stepBy(seconds: number): void {
     if (!this.sim) return;
-    this.setPlaying(false);
-    this.sim.step(Math.round(1 / this.core.info.dt));
+    this.playing = false;
+    const target = Math.max(0, Math.min(this.steps + seconds * this.second, this.end));
+    if (target === this.steps) {
+      this.showPlaying();
+      return;
+    }
+    if (target < this.steps) {
+      this.rebuild(target);
+      return;
+    }
+    this.sim.step(target - this.steps);
+    this.steps = target;
     this.pushFrame();
     this.pushFrame();
+    this.showPlaying();
     this.updateStats();
+    this.drawChart();
     this.kick();
   }
 
@@ -487,9 +538,13 @@ export class BuildView {
       this.view.fit();
       this.kick();
     });
-    $("play").addEventListener("click", () => this.setPlaying(!this.playing));
-    $("step").addEventListener("click", () => this.stepOnce());
-    $("restart").addEventListener("click", () => this.rebuild());
+    $("play").addEventListener("click", () => this.togglePlay());
+    $("step").addEventListener("click", () => this.stepBy(1));
+    $("back").addEventListener("click", () => this.stepBy(-1));
+    $("restart").addEventListener("click", () => {
+      this.playing = false;
+      this.rebuild(0);
+    });
     for (const b of document.querySelectorAll<HTMLInputElement>("#speed input")) {
       b.addEventListener("change", () => {
         this.speed = Number(b.value);
@@ -497,19 +552,21 @@ export class BuildView {
           this.speed === 1 ? "Speed: real time" : `Speed: ${this.speed} times real time`;
       });
     }
+    // A change of controller or traffic reruns the town to the same time, so the numbers compare.
     $<HTMLSelectElement>("controller").addEventListener("change", (e) => {
       this.scenario.controller = (e.target as HTMLSelectElement).value;
-      this.sim?.setController(this.scenario.controller);
-      if (this.sim) this.view.setNetwork(this.sim.network());
       this.syncControls();
-      this.renderInspector();
-      this.updateStats();
-      this.kick();
+      this.rebuild();
     });
     $<HTMLInputElement>("demand").addEventListener("input", (e) => {
+      $("demand-value").textContent = Number((e.target as HTMLInputElement).value).toLocaleString(
+        "en",
+      );
+    });
+    $<HTMLInputElement>("demand").addEventListener("change", (e) => {
       this.scenario.demand = Number((e.target as HTMLInputElement).value);
-      this.sim?.setDemand(this.scenario.demand);
       this.syncControls();
+      this.rebuild();
     });
     for (const b of document.querySelectorAll<HTMLInputElement>("#follow input")) {
       b.addEventListener("change", () => {
@@ -695,8 +752,9 @@ export class BuildView {
     } else if (e.key === "+" || e.key === "=") this.zoom(1.3);
     else if (e.key === "-") this.zoom(1 / 1.3);
     else if (e.key === "0") view.fit();
-    else if (e.key.toLowerCase() === "p") this.setPlaying(!this.playing);
-    else if (e.key === ".") this.stepOnce();
+    else if (e.key.toLowerCase() === "p") this.togglePlay();
+    else if (e.key === ".") this.stepBy(1);
+    else if (e.key === ",") this.stepBy(-1);
     else return;
     e.preventDefault();
   }

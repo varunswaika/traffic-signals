@@ -10,7 +10,7 @@
       content="Draw a road network, pick a traffic signal controller, and compare controllers on the same seeded traffic."
     />
     <title>Traffic signals</title>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='10' y='2' width='12' height='28' rx='4' fill='%23211f1c'/%3E%3Ccircle cx='16' cy='9' r='3' fill='%239b3f36'/%3E%3Ccircle cx='16' cy='16' r='3' fill='%238a6417'/%3E%3Ccircle cx='16' cy='23' r='3' fill='%233d6f48'/%3E%3C/svg%3E" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='10' y='2' width='12' height='28' rx='4' fill='%233b2a1a'/%3E%3Ccircle cx='16' cy='9' r='3' fill='%239b3f36'/%3E%3Ccircle cx='16' cy='16' r='3' fill='%238a6417'/%3E%3Ccircle cx='16' cy='23' r='3' fill='%233d6f48'/%3E%3C/svg%3E" />
     <meta name="project" content="traffic-signals" />
     <meta name="project-title" content="Traffic signals" />
     <meta name="project-kind" content="tool" />
@@ -38,12 +38,35 @@
 
     <main>
       <p class="lede">
-        Cars drive between the houses of a small town, and traffic signals at the junctions take
-        turns letting each direction through. Press Play to start the traffic; the line under the
-        map says what is happening and the numbers below count how long trips are held up.
+        Cars drive between the houses of a small town while the signals at each junction take
+        turns letting them through. Here are twenty minutes of traffic, and how long each trip was
+        held up.
       </p>
 
       <section id="build" class="build" aria-label="The town">
+        <label class="field controller">
+          <span>Signal controller for every junction</span>
+          <select id="controller"></select>
+        </label>
+        <p class="note" id="controller-summary"></p>
+        <div class="transport">
+          <div class="pk-player">
+            <button type="button" class="px-key pk-btn pk-btn-secondary" id="restart">Restart</button>
+            <button type="button" class="px-key pk-btn pk-btn-secondary" id="back">Back</button>
+            <button type="button" class="px-key pk-btn" id="play">Play</button>
+            <button type="button" class="px-key pk-btn pk-btn-secondary" id="step">Next</button>
+            <output class="pk-count" id="clock">0:00</output>
+          </div>
+          <div class="field speed">
+            <span id="speed-label">Speed: 4 times real time</span>
+            <div class="segmented" role="radiogroup" aria-labelledby="speed-label" id="speed">
+              <label><input type="radio" name="speed" value="1" /><span>1×</span></label>
+              <label><input type="radio" name="speed" value="4" checked /><span>4×</span></label>
+              <label><input type="radio" name="speed" value="16" /><span>16×</span></label>
+              <label><input type="radio" name="speed" value="64" /><span>64×</span></label>
+            </div>
+          </div>
+        </div>
         <div class="stage">
           <canvas
             id="map"
@@ -55,7 +78,7 @@
           <p class="sr-only" id="map-help">
             When "Change the map" is open, arrow keys move a cursor over the map and Enter or Space
             uses the chosen tool on the square under it. V, R, H and E pick the Select, Road, House
-            and Erase tools. Plus and minus zoom, 0 shows the whole map, P plays or pauses.
+            and Erase tools. Plus and minus zoom, 0 shows the whole map, P plays or pauses, full stop and comma step a second on or back.
           </p>
         </div>
         <ul class="legend map-legend" aria-label="What the map shows">
@@ -69,42 +92,22 @@
           </li>
         </ul>
 
-        <div class="transport" role="group" aria-label="Run the traffic">
-          <button type="button" class="btn primary" id="play">Play</button>
-          <button type="button" class="btn" id="step">Step one second</button>
-          <button type="button" class="btn" id="restart">Start again</button>
-          <div class="field speed">
-            <span id="speed-label">Speed: 4 times real time</span>
-            <div class="segmented" role="radiogroup" aria-labelledby="speed-label" id="speed">
-              <label><input type="radio" name="speed" value="1" /><span>1×</span></label>
-              <label><input type="radio" name="speed" value="4" checked /><span>4×</span></label>
-              <label><input type="radio" name="speed" value="16" /><span>16×</span></label>
-              <label><input type="radio" name="speed" value="64" /><span>64×</span></label>
-            </div>
-          </div>
-          <p class="clock">Time in the town <output id="clock">0:00</output></p>
-        </div>
-        <label class="field controller">
-          <span>Signal controller for every junction</span>
-          <select id="controller"></select>
-        </label>
         <p class="notice" id="notice" role="status" aria-live="polite"></p>
         <p class="happened" id="happened" aria-live="polite"></p>
-        <p class="note" id="controller-summary"></p>
 
         <section class="measured" aria-labelledby="h-measured">
           <h2 id="h-measured">Measured so far</h2>
           <p class="note">
-            Hold-up is how much longer a trip took than the same route would take on an empty
-            road, counting the wait to pull out.
+            Hold-up: how much longer a trip took than on an empty road, counting the wait to pull
+            out.
           </p>
           <dl class="stats" id="stats">
-            <div><dt>Average hold-up per trip</dt><dd id="s-delay">none yet</dd></div>
-            <div><dt>Slowest 5% held up at least</dt><dd id="s-p95">none yet</dd></div>
-            <div><dt>Trips finished an hour</dt><dd id="s-flow">none yet</dd></div>
-            <div><dt>Stops per trip</dt><dd id="s-stops">none yet</dd></div>
-            <div><dt>Cars stopped now, of those driving</dt><dd id="s-queue">0 of 0</dd></div>
-            <div><dt>Cars waiting to pull out</dt><dd id="s-backlog">0</dd></div>
+            <div><dt>Average hold-up per trip</dt><dd id="s-delay"></dd></div>
+            <div><dt>Slowest 5% held up at least</dt><dd id="s-p95"></dd></div>
+            <div><dt>Trips finished an hour</dt><dd id="s-flow"></dd></div>
+            <div><dt>Stops per trip</dt><dd id="s-stops"></dd></div>
+            <div><dt>Cars stopped now, of those driving</dt><dd id="s-queue"></dd></div>
+            <div><dt>Cars waiting to pull out</dt><dd id="s-backlog"></dd></div>
           </dl>
           <h3>Average hold-up of the trips finishing in each minute</h3>
           <div class="chart-host" id="build-chart"></div>
@@ -114,30 +117,30 @@
           <summary>Change the map: draw roads and houses, or give one junction its own controller</summary>
           <p class="note">
             Pick a tool, then drag on the map. With Select, drag to move the map and tap a junction
-            or a house to change it. Changing the map starts the traffic again.
+            or a house to change it. Changing the map reruns the traffic to the same time.
           </p>
           <div class="tools" role="toolbar" aria-label="Drawing tools">
-            <button type="button" class="btn tool" data-tool="select" aria-pressed="true" title="Select and move (V)">
+            <button type="button" class="px-key pk-btn pk-btn-secondary tool" data-tool="select" aria-pressed="true" title="Select and move (V)">
               <svg class="icon" aria-hidden="true"><use href="#i-select" /></svg><span>Select</span>
             </button>
-            <button type="button" class="btn tool" data-tool="road" aria-pressed="false" title="Draw roads (R)">
+            <button type="button" class="px-key pk-btn pk-btn-secondary tool" data-tool="road" aria-pressed="false" title="Draw roads (R)">
               <svg class="icon" aria-hidden="true"><use href="#i-road" /></svg><span>Road</span>
             </button>
-            <button type="button" class="btn tool" data-tool="house" aria-pressed="false" title="Place houses (H)">
+            <button type="button" class="px-key pk-btn pk-btn-secondary tool" data-tool="house" aria-pressed="false" title="Place houses (H)">
               <svg class="icon" aria-hidden="true"><use href="#i-house" /></svg><span>House</span>
             </button>
-            <button type="button" class="btn tool" data-tool="erase" aria-pressed="false" title="Erase (E)">
+            <button type="button" class="px-key pk-btn pk-btn-secondary tool" data-tool="erase" aria-pressed="false" title="Erase (E)">
               <svg class="icon" aria-hidden="true"><use href="#i-erase" /></svg><span>Erase</span>
             </button>
-            <button type="button" class="btn tool" id="undo" title="Undo (Ctrl+Z)" disabled>
+            <button type="button" class="px-key pk-btn pk-btn-secondary tool" id="undo" title="Undo (Ctrl+Z)" disabled>
               <svg class="icon" aria-hidden="true"><use href="#i-undo" /></svg><span>Undo</span>
             </button>
           </div>
           <p class="note" id="tool-now">Tool in use: Select</p>
           <div class="tools" role="group" aria-label="Zoom">
-            <button type="button" class="btn" id="zoom-in">Zoom in</button>
-            <button type="button" class="btn" id="zoom-out">Zoom out</button>
-            <button type="button" class="btn" id="zoom-fit">Show the whole map</button>
+            <button type="button" class="px-key pk-btn pk-btn-secondary" id="zoom-in">Zoom in</button>
+            <button type="button" class="px-key pk-btn pk-btn-secondary" id="zoom-out">Zoom out</button>
+            <button type="button" class="px-key pk-btn pk-btn-secondary" id="zoom-fit">Show the whole map</button>
           </div>
           <div class="inspector" id="inspector" aria-live="polite"></div>
           <label class="field">
@@ -145,7 +148,7 @@
             <select id="preset"></select>
           </label>
           <div class="share-row">
-            <button type="button" class="btn" id="share">Copy a link to this map</button>
+            <button type="button" class="px-key pk-btn pk-btn-secondary" id="share">Copy a link to this map</button>
             <p class="note" id="share-status" role="status" aria-live="polite"></p>
           </div>
         </details>
@@ -188,8 +191,8 @@
             </select>
           </label>
           <div class="actions">
-            <button type="submit" class="btn" id="compare-run">Run side by side</button>
-            <button type="button" class="btn" id="compare-seeds">Repeat with 8 seeds</button>
+            <button type="submit" class="px-key pk-btn" id="compare-run">Run side by side</button>
+            <button type="button" class="px-key pk-btn pk-btn-secondary" id="compare-seeds">Repeat with 8 seeds</button>
           </div>
         </form>
         <p class="status" id="compare-status" role="status" aria-live="polite"></p>

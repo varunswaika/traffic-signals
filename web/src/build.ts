@@ -172,13 +172,13 @@ export class BuildView {
     this.sim = null;
     this.view.clearCars();
     this.problem = "";
-    this.steps = 0;
+    // Kept even if the map cannot run, so fixing it comes back to the same time.
+    const target = Math.max(0, Math.min(to, this.end));
+    this.steps = target;
     try {
       this.sim = this.core.simulate(formatScenario(this.scenario), this.seed);
       this.view.setNetwork(this.sim.network());
-      const target = Math.max(0, Math.min(to, this.end));
       if (target > 0) this.sim.step(target);
-      this.steps = target;
       this.pushFrame();
       this.pushFrame();
     } catch (error) {

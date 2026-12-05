@@ -3,8 +3,9 @@
  *
  * One art pixel is one metre. The still town is painted once into an offscreen canvas; each drawn
  * frame copies it, adds the sprites (cars, signals, trees, walkers, smoke, a cat) at whole art
- * pixels, and shows the result at a whole number of screen pixels per art pixel. Idle motion runs at
- * 10 drawn frames a second and stops under reduced motion.
+ * pixels, and shows the result at a whole number of screen pixels per art pixel, or one screen pixel
+ * per whole number of art pixels when the map is wider than the screen. Idle motion runs at 10 drawn
+ * frames a second and stops under reduced motion.
  */
 import { PALETTE as P, reducedMotion, ticker } from "./pixel.ts";
 import { drawnBounds, HOUSE, ROAD, type Scenario } from "./scenario.ts";
@@ -33,6 +34,17 @@ const ROAD_WIDTH = 8;
 const MAX_ZOOM = 8;
 type Box = { x0: number; y0: number; x1: number; y1: number };
 
+/** Snap a zoom in device pixels per art pixel to a whole step: 1/3, 1/2, 1, 2, 3 and so on. */
+function snapZoom(k: number): number {
+  return k >= 1 ? Math.round(k) : 1 / Math.round(1 / k);
+}
+
+/** The next whole step up (+1) or down (-1) from a snapped zoom. */
+function stepZoom(k: number, by: 1 | -1): number {
+  if (k > 1 || (k === 1 && by > 0)) return k + by;
+  return 1 / (Math.round(1 / k) - by);
+}
+
 const DIRS: readonly (readonly [number, number])[] = [
   [0, -1],
   [1, 0],
@@ -48,7 +60,7 @@ export class MapView {
   private shiftX = 0;
   private shiftY = 0;
   palette: Palette = readPalette();
-  /** CSS pixels per metre (a whole number of device pixels) and the world origin on screen. */
+  /** CSS pixels per metre (a whole step of device pixels) and the world origin on screen. */
   scale = 2;
   ox = 0;
   oy = 0;
@@ -69,6 +81,8 @@ export class MapView {
   private beforeAt = new Map<number, number>();
   /** The zoom asked for, before snapping, so small wheel steps add up. */
   private want = 2;
+  /** The smallest zoom in device pixels per art pixel: below 1 only when the map needs it to fit. */
+  private minZoom = 1;
   private blend = 1;
   private town: Town | null = null;
   private townKey = "";
@@ -156,9 +170,15 @@ export class MapView {
     return this.canvas.width / Math.max(this.width, 1);
   }
 
+  /** Device pixels per art pixel, snapped to a whole step. */
+  private get zoom(): number {
+    return snapZoom(this.scale * this.dpr);
+  }
+
   /**
    * Show everything drawn at the largest whole-number zoom that fits. The margin (in cells) is kept
-   * when it fits at that zoom and given up when it does not.
+   * when it fits at that zoom and given up when it does not. On a narrow screen at one device pixel
+   * per CSS pixel, the map can be wider than the box even at 1: it then shrinks by a whole factor.
    */
   fit(margin = this.width < 600 ? 0.4 : 1.5): void {
     const sc = this.scenario;
@@ -171,7 +191,10 @@ export class MapView {
     const tight = Math.floor(Math.min((this.width * dpr) / w, (height * dpr) / h));
     const m = 2 * margin * this.cell;
     const loose = Math.floor(Math.min((this.width * dpr) / (w + m), (height * dpr) / (h + m)));
-    const k = Math.min(Math.max(1, loose, tight), Math.round(MAX_ZOOM * dpr));
+    let k = Math.max(loose, tight);
+    if (k < 1) k = 1 / Math.ceil(Math.max(w / (this.width * dpr), h / (Math.max(1, height) * dpr)));
+    k = Math.min(k, Math.round(MAX_ZOOM * dpr));
+    this.minZoom = Math.min(1, k);
     this.scale = k / dpr;
     this.want = this.scale;
     this.ox = Math.round((this.width / 2 - ((b.c0 + b.c1 + 1) / 2) * this.cell * this.scale) * dpr);
@@ -182,15 +205,15 @@ export class MapView {
     this.fitted = `${this.ox},${this.oy},${this.scale}`;
   }
 
-  /** Zoom about a point. Zoom snaps to whole device pixels per art pixel. */
+  /** Zoom about a point. Zoom snaps to whole steps of device pixels per art pixel. */
   zoomAt(factor: number, sx: number, sy: number): void {
     const dpr = this.dpr;
-    const kNow = Math.round(this.scale * dpr);
-    this.want = Math.min(MAX_ZOOM, Math.max(1 / dpr, this.want * factor));
-    let k = Math.max(1, Math.round(this.want * dpr));
+    const kNow = this.zoom;
+    this.want = Math.min(MAX_ZOOM, Math.max(this.minZoom / dpr, this.want * factor));
+    let k = Math.max(this.minZoom, snapZoom(this.want * dpr));
     // A button press always moves at least one step.
     if (Math.abs(Math.log(factor)) >= 0.15 && k === kNow)
-      k = Math.max(1, kNow + Math.sign(factor - 1));
+      k = Math.max(this.minZoom, stepZoom(kNow, factor > 1 ? 1 : -1));
     k = Math.min(k, Math.round(MAX_ZOOM * dpr));
     if (Math.abs(Math.log(factor)) >= 0.15) this.want = k / dpr;
     if (k === kNow) return;
@@ -336,13 +359,13 @@ export class MapView {
     this.drawOutline(f, sc, this.cursor, true);
 
     const dpr = this.dpr;
-    const k = Math.round(this.scale * dpr);
+    const k = this.zoom;
     ctx.drawImage(
       this.frameCanvas,
       Math.round(this.ox * dpr),
       Math.round(this.oy * dpr),
-      W * k,
-      H * k,
+      Math.round(W * k),
+      Math.round(H * k),
     );
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.drawPlaces(town);
